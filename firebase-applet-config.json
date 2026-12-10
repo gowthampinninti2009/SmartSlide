@@ -3,6 +3,7 @@
   "appId": "1:723815982870:web:c304e379b2dcb81ebe9237",
   "apiKey": "AIzaSyB7xhS-Xs_fJ7rgetSf9koRKyiBwXyNXSY",
   "authDomain": "phat-reporter-j7jcg.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-smartfind-ff87d104-90be-48a6-9c5c-1b86cba05784",
   "storageBucket": "phat-reporter-j7jcg.firebasestorage.app",
   "messagingSenderId": "723815982870",
   "measurementId": "",

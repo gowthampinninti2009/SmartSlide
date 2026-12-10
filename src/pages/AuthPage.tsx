@@ -71,7 +71,14 @@ export function AuthPage({ mode, onAuthSuccess, onNavigate }: AuthPageProps) {
       });
       onAuthSuccess(res.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google Sign-In could not be completed.');
+      const code = (err as { code?: string })?.code;
+      if (code === 'auth/popup-closed-by-user') {
+        setError('Google Sign-In popup was closed before completing.');
+      } else if (code === 'auth/popup-blocked') {
+        setError('Sign-in popup was blocked by your browser. Please allow popups or use email login.');
+      } else {
+        setError(err instanceof Error ? err.message : 'Google Sign-In could not be completed.');
+      }
     } finally {
       setLoading(false);
     }
@@ -151,6 +158,7 @@ export function AuthPage({ mode, onAuthSuccess, onNavigate }: AuthPageProps) {
                   id="auth-name"
                   type="text"
                   required
+                  minLength={2}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Jordan Rivera"

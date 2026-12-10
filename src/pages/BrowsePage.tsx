@@ -33,6 +33,7 @@ export function BrowsePage({
   const [selectedReportId, setSelectedReportId] = useState<number | null>(null);
   const [detail, setDetail] = useState<(ReportSummary & { images?: Array<{ id: number; url: string; exifStripped: boolean }> }) | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
   const loadReports = useCallback(async () => {
@@ -40,6 +41,7 @@ export function BrowsePage({
     setError(null);
     try {
       const params = new URLSearchParams();
+      params.set('limit', '50');
       if (q.trim()) params.set('q', q.trim());
       if (typeFilter !== 'ALL') params.set('type', typeFilter);
       if (categoryId) params.set('categoryId', categoryId);
@@ -60,6 +62,15 @@ export function BrowsePage({
   useEffect(() => {
     loadReports();
   }, [loadReports]);
+
+  useEffect(() => {
+    if (selectedReportId === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedReportId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedReportId]);
 
   const sortedReports = useMemo(() => {
     const copy = [...reports];
@@ -88,6 +99,8 @@ export function BrowsePage({
 
   const openDetail = async (id: number) => {
     setSelectedReportId(id);
+    setDetail(null);
+    setDetailError(null);
     setDetailLoading(true);
     setActionMsg(null);
     try {
@@ -96,7 +109,7 @@ export function BrowsePage({
       }>(`/reports/${id}`);
       setDetail(res.report);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load report detail.');
+      setDetailError(err instanceof Error ? err.message : 'Failed to load report detail.');
     } finally {
       setDetailLoading(false);
     }
@@ -254,13 +267,22 @@ export function BrowsePage({
           <option value="title">Title (A–Z)</option>
         </select>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <input
             type="date"
             value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)}
             aria-label="From date"
-            className="w-full px-2 py-2 bg-[#0a0a0d] border border-zinc-700 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-teal-500"
+            title="From date"
+            className="w-full min-w-0 px-2 py-2 bg-[#0a0a0d] border border-zinc-700 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-teal-500"
+          />
+          <input
+            type="date"
+            value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+            aria-label="To date"
+            title="To date"
+            className="w-full min-w-0 px-2 py-2 bg-[#0a0a0d] border border-zinc-700 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-teal-500"
           />
           {hasActiveFilters && (
             <button
@@ -276,7 +298,7 @@ export function BrowsePage({
       </div>
 
       {error && (
-        <div className="p-4 bg-red-950/60 border border-red-800/70 rounded-lg text-sm text-red-200">
+        <div role="alert" aria-live="polite" className="p-4 bg-red-950/60 border border-red-800/70 rounded-lg text-sm text-red-200">
           {error}
         </div>
       )}
@@ -376,28 +398,48 @@ export function BrowsePage({
 
       {/* Detailed Inspection Modal */}
       {selectedReportId !== null && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="browse-modal-title"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-[#131317] border border-zinc-700 rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl shadow-black/70">
             <div className="bg-[#0f0f12] px-6 py-4 text-white border-b border-zinc-800 flex items-start justify-between gap-4">
               <div>
                 <div className="text-xs font-mono text-teal-400 font-semibold">
                   {detail ? `${detail.reportType} REPORT #${detail.id}` : `REPORT #${selectedReportId}`}
                 </div>
-                <h2 className="mt-1 font-display text-xl font-bold">
+                <h2 id="browse-modal-title" className="mt-1 font-display text-xl font-bold">
                   {detail ? detail.item.title : 'Loading report...'}
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedReportId(null)}
-                className="p-1.5 text-zinc-300 hover:text-white rounded-lg cursor-pointer"
+                className="p-1.5 text-zinc-300 hover:text-white rounded-lg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
                 aria-label="Close detail"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {detailLoading || !detail ? (
+            {detailError ? (
+              <div className="p-8 space-y-4">
+                <div className="p-4 bg-red-950/60 border border-red-800/70 rounded-lg text-sm text-red-200">
+                  {detailError}
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedReportId(null)}
+                    className="px-4 py-2 text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            ) : detailLoading || !detail ? (
               <div className="p-12 text-center text-sm text-zinc-400">Loading details...</div>
             ) : (
               <div className="p-6 space-y-5">

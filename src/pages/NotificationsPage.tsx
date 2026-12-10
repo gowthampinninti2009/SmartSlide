@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { CheckCheck } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import type { NotificationItem } from '../types/smartfind.ts';
@@ -17,14 +18,26 @@ export function NotificationsPage({
   onNavigate,
   onOpenClaim,
 }: NotificationsPageProps) {
+  const [error, setError] = useState<string | null>(null);
+
   const handleMarkRead = async (id: number) => {
-    await apiFetch(`/notifications/${id}/read`, { method: 'PATCH' });
-    onRefresh();
+    setError(null);
+    try {
+      await apiFetch(`/notifications/${id}/read`, { method: 'PATCH' });
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to mark notification as read.');
+    }
   };
 
   const handleMarkAll = async () => {
-    await apiFetch('/notifications/read-all', { method: 'POST' });
-    onRefresh();
+    setError(null);
+    try {
+      await apiFetch('/notifications/read-all', { method: 'POST' });
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to mark notifications as read.');
+    }
   };
 
   const unreadCount = notifications.filter((n) => !n.readAt).length;
@@ -57,6 +70,12 @@ export function NotificationsPage({
           )}
         </div>
       </div>
+
+      {error && (
+        <div className="p-4 bg-red-950/60 border border-red-800/70 rounded-lg text-sm text-red-200" role="alert">
+          {error}
+        </div>
+      )}
 
       {notifications.length === 0 ? (
         <div className="bg-[#131317] border border-zinc-800 rounded-xl p-10 text-center text-sm text-zinc-400">

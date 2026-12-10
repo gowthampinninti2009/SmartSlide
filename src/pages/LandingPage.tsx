@@ -190,9 +190,11 @@ export function LandingPage({
                         <td className="py-2.5 px-4 font-mono font-semibold text-teal-400">
                           {loc.zoneCode}
                         </td>
-                        <td className="py-2.5 px-4 text-zinc-100 font-medium flex items-center gap-2">
-                          <Building2 className="w-3.5 h-3.5 text-zinc-400 shrink-0" aria-hidden="true" />
-                          <span>{loc.name}</span>
+                        <td className="py-2.5 px-4 text-zinc-100 font-medium">
+                          <span className="inline-flex items-center gap-2">
+                            <Building2 className="w-3.5 h-3.5 text-zinc-400 shrink-0" aria-hidden="true" />
+                            <span>{loc.name}</span>
+                          </span>
                         </td>
                         <td className="py-2.5 px-4 text-zinc-300 whitespace-nowrap">
                           <span className="inline-flex items-center gap-1.5">

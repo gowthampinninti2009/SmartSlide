@@ -65,6 +65,7 @@ import {
   validateTransition,
 } from './state-machine.ts';
 import { seedCampusDataIfEmpty } from './seed.ts';
+import { METADATA_TTL_MS, metadataCache } from './cache.ts';
 import {
   analyzeClaimOverlapForStaff,
   draftBlindVerificationQuestions,
@@ -264,53 +265,75 @@ apiRouter.post('/auth/login', async (req, res) => {
 });
 
 apiRouter.post('/auth/session', requireAuth, async (req: AuthRequest, res) => {
-  const u = req.authUser!;
-  const [full] = await db.select().from(users).where(eq(users.id, u.id)).limit(1);
-  res.json({
-    user: {
-      id: full.id,
-      uid: full.uid,
-      name: full.name,
-      email: full.email,
-      role: full.role,
-      department: full.department,
-      phone: full.phone,
-      accountStatus: full.accountStatus,
-    },
-  });
+  try {
+    const u = req.authUser!;
+    const [full] = await db.select().from(users).where(eq(users.id, u.id)).limit(1);
+    if (!full) {
+      res.status(404).json({ error: 'User account not found.' });
+      return;
+    }
+    res.json({
+      user: {
+        id: full.id,
+        uid: full.uid,
+        name: full.name,
+        email: full.email,
+        role: full.role,
+        department: full.department,
+        phone: full.phone,
+        accountStatus: full.accountStatus,
+      },
+    });
+  } catch (err) {
+    console.error('Session load error:', err);
+    res.status(500).json({ error: 'Failed to load user session.' });
+  }
 });
 
 apiRouter.post('/auth/logout', optionalAuth, async (req: AuthRequest, res) => {
-  if (req.authUser) {
-    await recordAuditEvent({
-      actorId: req.authUser.id,
-      actorRole: req.authUser.role,
-      action: 'USER_LOGOUT',
-      entityType: 'USER',
-      entityId: req.authUser.id,
-      ipAddress: req.ip,
-    });
+  try {
+    if (req.authUser) {
+      await recordAuditEvent({
+        actorId: req.authUser.id,
+        actorRole: req.authUser.role,
+        action: 'USER_LOGOUT',
+        entityType: 'USER',
+        entityId: req.authUser.id,
+        ipAddress: req.ip,
+      });
+    }
+  } catch (err) {
+    console.error('Logout audit error:', err);
   }
   res.json({ ok: true });
 });
 
 apiRouter.get('/users/me', requireAuth, async (req: AuthRequest, res) => {
-  const [user] = await db
-    .select()
-    .from(users)
-    .where(eq(users.id, req.authUser!.id))
-    .limit(1);
-  res.json({
-    id: user.id,
-    uid: user.uid,
-    name: user.name,
-    email: user.email,
-    role: user.role,
-    department: user.department,
-    phone: user.phone,
-    accountStatus: user.accountStatus,
-    createdAt: user.createdAt,
-  });
+  try {
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, req.authUser!.id))
+      .limit(1);
+    if (!user) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+    res.json({
+      id: user.id,
+      uid: user.uid,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      department: user.department,
+      phone: user.phone,
+      accountStatus: user.accountStatus,
+      createdAt: user.createdAt,
+    });
+  } catch (err) {
+    console.error('Get profile error:', err);
+    res.status(500).json({ error: 'Failed to load profile.' });
+  }
 });
 
 const updateProfileSchema = z.object({
@@ -334,11 +357,21 @@ apiRouter.patch('/users/me', requireAuth, async (req: AuthRequest, res) => {
     if (parsed.data.phone !== undefined) updateData.phone = parsed.data.phone;
     if (parsed.data.newPassword) updateData.passwordHash = hashPassword(parsed.data.newPassword);
 
+    if (Object.keys(updateData).length === 0) {
+      res.status(400).json({ error: 'No profile changes provided.' });
+      return;
+    }
+
     const [updated] = await db
       .update(users)
       .set(updateData)
       .where(eq(users.id, req.authUser!.id))
       .returning();
+
+    if (!updated) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
 
     res.json({
       id: updated.id,
@@ -361,11 +394,14 @@ apiRouter.patch('/users/me', requireAuth, async (req: AuthRequest, res) => {
 
 apiRouter.get('/locations', async (_req, res) => {
   try {
-    const rows = await db
-      .select()
-      .from(locations)
-      .where(eq(locations.isActive, true))
-      .orderBy(locations.name);
+    const rows = await metadataCache.getOrSet('locations:active', METADATA_TTL_MS, () =>
+      db
+        .select()
+        .from(locations)
+        .where(eq(locations.isActive, true))
+        .orderBy(locations.name),
+    );
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     res.json({ locations: rows });
   } catch (err) {
     console.error('Locations fetch error:', err);
@@ -390,11 +426,22 @@ apiRouter.post(
       return;
     }
     try {
+      const normalizedCode = parsed.data.zoneCode.toUpperCase();
+      const existingLoc = await db
+        .select({ id: locations.id })
+        .from(locations)
+        .where(eq(locations.zoneCode, normalizedCode))
+        .limit(1);
+      if (existingLoc.length > 0) {
+        res.status(409).json({ error: `Location zone code "${normalizedCode}" already exists.` });
+        return;
+      }
+
       const [created] = await db
         .insert(locations)
         .values({
           name: parsed.data.name,
-          zoneCode: parsed.data.zoneCode.toUpperCase(),
+          zoneCode: normalizedCode,
           deskHours: parsed.data.deskHours ?? null,
           parentZoneId: parsed.data.parentZoneId ?? null,
         })
@@ -409,6 +456,7 @@ apiRouter.post(
         ipAddress: req.ip,
       });
 
+      metadataCache.invalidate('locations:');
       res.status(201).json({ location: created });
     } catch (err) {
       console.error('Create location error:', err);
@@ -433,8 +481,8 @@ apiRouter.patch(
       isActive: z.boolean().optional(),
     });
     const parsed = schema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid location update fields.' });
+    if (!parsed.success || Object.keys(parsed.data).length === 0) {
+      res.status(400).json({ error: 'Invalid or empty location update fields.' });
       return;
     }
     try {
@@ -443,6 +491,11 @@ apiRouter.patch(
         .set(parsed.data)
         .where(eq(locations.id, id))
         .returning();
+      if (!updated) {
+        res.status(404).json({ error: 'Location zone not found.' });
+        return;
+      }
+      metadataCache.invalidate('locations:');
       res.json({ location: updated });
     } catch (err) {
       console.error('Update location error:', err);
@@ -453,11 +506,14 @@ apiRouter.patch(
 
 apiRouter.get('/categories', async (_req, res) => {
   try {
-    const rows = await db
-      .select()
-      .from(categories)
-      .where(eq(categories.isActive, true))
-      .orderBy(categories.name);
+    const rows = await metadataCache.getOrSet('categories:active', METADATA_TTL_MS, () =>
+      db
+        .select()
+        .from(categories)
+        .where(eq(categories.isActive, true))
+        .orderBy(categories.name),
+    );
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     res.json({ categories: rows });
   } catch (err) {
     console.error('Categories fetch error:', err);
@@ -486,6 +542,16 @@ apiRouter.post(
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/(^-|-$)/g, '');
+      const existingCat = await db
+        .select({ id: categories.id })
+        .from(categories)
+        .where(or(eq(categories.name, parsed.data.name), eq(categories.slug, slug)))
+        .limit(1);
+      if (existingCat.length > 0) {
+        res.status(409).json({ error: 'A category with this name already exists.' });
+        return;
+      }
+
       const [created] = await db
         .insert(categories)
         .values({
@@ -506,6 +572,7 @@ apiRouter.post(
         ipAddress: req.ip,
       });
 
+      metadataCache.invalidate('categories:');
       res.status(201).json({ category: created });
     } catch (err) {
       console.error('Create category error:', err);
@@ -562,16 +629,33 @@ export async function runMatchingForReport(
       ),
     );
 
-  const sourceEmbeddings = await db
-    .select()
-    .from(embeddings)
-    .where(eq(embeddings.reportId, reportId));
+  const allReportIds = [reportId, ...candidates.map((c) => c.report.id)];
+  const [allEmbeddings, allActiveImages] = await Promise.all([
+    db.select().from(embeddings).where(inArray(embeddings.reportId, allReportIds)),
+    db
+      .select()
+      .from(reportImages)
+      .where(and(inArray(reportImages.reportId, allReportIds), sql`${reportImages.purgedAt} IS NULL`)),
+  ]);
+
+  const embeddingsByReport = new Map<number, Array<typeof embeddings.$inferSelect>>();
+  for (const emb of allEmbeddings) {
+    const list = embeddingsByReport.get(emb.reportId) ?? [];
+    list.push(emb);
+    embeddingsByReport.set(emb.reportId, list);
+  }
+
+  const imagesByReport = new Map<number, Array<typeof reportImages.$inferSelect>>();
+  for (const img of allActiveImages) {
+    const list = imagesByReport.get(img.reportId) ?? [];
+    list.push(img);
+    imagesByReport.set(img.reportId, list);
+  }
+
+  const sourceEmbeddings = embeddingsByReport.get(reportId) ?? [];
   const sourceTextVec = sourceEmbeddings.find((e) => e.modality === 'TEXT');
   const sourceImgVec = sourceEmbeddings.find((e) => e.modality === 'IMAGE');
-  const sourceImages = await db
-    .select()
-    .from(reportImages)
-    .where(and(eq(reportImages.reportId, reportId), sql`${reportImages.purgedAt} IS NULL`));
+  const sourceImages = imagesByReport.get(reportId) ?? [];
 
   const createdOrUpdatedMatches: Array<typeof matches.$inferSelect> = [];
 
@@ -579,16 +663,10 @@ export async function runMatchingForReport(
     const lost = sourceRow.report.reportType === 'LOST' ? sourceRow : cand;
     const found = sourceRow.report.reportType === 'FOUND' ? sourceRow : cand;
 
-    const candEmbeddings = await db
-      .select()
-      .from(embeddings)
-      .where(eq(embeddings.reportId, cand.report.id));
+    const candEmbeddings = embeddingsByReport.get(cand.report.id) ?? [];
     const candTextVec = candEmbeddings.find((e) => e.modality === 'TEXT');
     const candImgVec = candEmbeddings.find((e) => e.modality === 'IMAGE');
-    const candImages = await db
-      .select()
-      .from(reportImages)
-      .where(and(eq(reportImages.reportId, cand.report.id), sql`${reportImages.purgedAt} IS NULL`));
+    const candImages = imagesByReport.get(cand.report.id) ?? [];
 
     const lostText = `${lost.item.title} ${lost.item.publicDescription} ${lost.item.brand ?? ''} ${lost.item.colour ?? ''}`;
     const foundText = `${found.item.title} ${found.item.publicDescription} ${found.item.brand ?? ''} ${found.item.colour ?? ''}`;
@@ -1506,9 +1584,11 @@ apiRouter.get('/matches', requireAuth, async (req: AuthRequest, res) => {
 
     const visibleMatches = allMatches
       .filter((m) => {
-        if (isStaffOrAdmin) return true;
         const lost = reportMap[m.lostReportId];
-        return lost && lost.report.reporterId === req.authUser!.id;
+        const found = reportMap[m.foundReportId];
+        if (!lost || !found) return false;
+        if (isStaffOrAdmin) return true;
+        return lost.report.reporterId === req.authUser!.id;
       })
       .map((m) => {
         const lost = reportMap[m.lostReportId];
@@ -1770,6 +1850,11 @@ apiRouter.post('/matches/:id/claims', requireAuth, async (req: AuthRequest, res)
       .where(eq(reports.id, match.foundReportId))
       .limit(1);
 
+    if (!foundRow) {
+      res.status(404).json({ error: 'Associated found report could not be located.' });
+      return;
+    }
+
     const [createdClaim] = await db
       .insert(claims)
       .values({
@@ -1933,6 +2018,7 @@ apiRouter.get('/claims/:id', requireAuth, async (req: AuthRequest, res) => {
             .select()
             .from(verificationResponses)
             .where(inArray(verificationResponses.questionId, qIds))
+            .orderBy(desc(verificationResponses.submittedAt), desc(verificationResponses.id))
         : [];
 
     const [foundRow] = await db
@@ -1943,6 +2029,11 @@ apiRouter.get('/claims/:id', requireAuth, async (req: AuthRequest, res) => {
       .innerJoin(categories, eq(items.categoryId, categories.id))
       .where(eq(reports.id, claimRow.match.foundReportId))
       .limit(1);
+
+    if (!foundRow) {
+      res.status(404).json({ error: 'Found item record for this claim could not be located.' });
+      return;
+    }
 
     const [recovery] = await db
       .select()
@@ -2024,6 +2115,20 @@ apiRouter.post(
     }
 
     try {
+      const [claim] = await db.select().from(claims).where(eq(claims.id, claimId)).limit(1);
+      if (!claim) {
+        res.status(404).json({ error: 'Claim not found.' });
+        return;
+      }
+      if (
+        claim.status === ClaimStatus.APPROVED ||
+        claim.status === ClaimStatus.REJECTED ||
+        claim.status === ClaimStatus.WITHDRAWN
+      ) {
+        res.status(400).json({ error: `Cannot add questions while claim is ${claim.status}.` });
+        return;
+      }
+
       const [created] = await db
         .insert(verificationQuestions)
         .values({
@@ -2093,6 +2198,11 @@ apiRouter.post('/claims/:id/responses', requireAuth, async (req: AuthRequest, re
       .from(verificationQuestions)
       .where(eq(verificationQuestions.claimId, claimId));
 
+    const validAnswers: Array<{
+      question: typeof questions[number];
+      responseText: string;
+    }> = [];
+
     for (const ans of parsed.data.answers) {
       const q = questions.find((item) => item.id === ans.questionId);
       if (!q) continue;
@@ -2101,11 +2211,41 @@ apiRouter.post('/claims/:id/responses', requireAuth, async (req: AuthRequest, re
         res.status(400).json({ error: pii });
         return;
       }
-      await db.insert(verificationResponses).values({
-        questionId: ans.questionId,
-        claimantId: req.authUser!.id,
-        responseText: ans.responseText,
-      });
+      validAnswers.push({ question: q, responseText: ans.responseText });
+    }
+
+    if (validAnswers.length === 0) {
+      res.status(400).json({ error: 'No valid verification questions matched your submission.' });
+      return;
+    }
+
+    for (const item of validAnswers) {
+      const existingResp = await db
+        .select({ id: verificationResponses.id })
+        .from(verificationResponses)
+        .where(
+          and(
+            eq(verificationResponses.questionId, item.question.id),
+            eq(verificationResponses.claimantId, req.authUser!.id),
+          ),
+        )
+        .limit(1);
+
+      if (existingResp.length > 0) {
+        await db
+          .update(verificationResponses)
+          .set({
+            responseText: item.responseText,
+            submittedAt: new Date(),
+          })
+          .where(eq(verificationResponses.id, existingResp[0].id));
+      } else {
+        await db.insert(verificationResponses).values({
+          questionId: item.question.id,
+          claimantId: req.authUser!.id,
+          responseText: item.responseText,
+        });
+      }
     }
 
     const [match] = await db
@@ -2113,23 +2253,28 @@ apiRouter.post('/claims/:id/responses', requireAuth, async (req: AuthRequest, re
       .from(matches)
       .where(eq(matches.id, claim.matchId))
       .limit(1);
+    if (!match) {
+      res.status(404).json({ error: 'Associated match not found.' });
+      return;
+    }
     const [foundItemRow] = await db
       .select({ item: items })
       .from(reports)
       .innerJoin(items, eq(reports.itemId, items.id))
       .where(eq(reports.id, match.foundReportId))
       .limit(1);
+    if (!foundItemRow) {
+      res.status(404).json({ error: 'Associated found item not found.' });
+      return;
+    }
 
     const overlap = await analyzeClaimOverlapForStaff({
       itemTitle: foundItemRow.item.title,
-      qaPairs: parsed.data.answers.map((a) => {
-        const q = questions.find((item) => item.id === a.questionId)!;
-        return {
-          questionText: q.questionText,
-          expectedAnswerRef: q.expectedAnswerRef,
-          claimantResponse: a.responseText,
-        };
-      }),
+      qaPairs: validAnswers.map(({ question, responseText }) => ({
+        questionText: question.questionText,
+        expectedAnswerRef: question.expectedAnswerRef,
+        claimantResponse: responseText,
+      })),
     });
 
     const nextStatus =
@@ -2239,6 +2384,11 @@ apiRouter.post(
         .where(eq(matches.id, claim.matchId))
         .limit(1);
 
+      if (!match) {
+        res.status(404).json({ error: 'Associated match record not found.' });
+        return;
+      }
+
       let createdRecovery = null;
 
       if (parsed.data.decision === ClaimStatus.APPROVED) {
@@ -2325,7 +2475,7 @@ apiRouter.post(
           .values({
             matchId: match.id,
             claimId,
-            handoverLocationId: parsed.data.handoverLocationId ?? foundReport.locationId,
+            handoverLocationId: parsed.data.handoverLocationId ?? foundReport?.locationId ?? 1,
             collectionCode,
             status: RecoveryStatus.PENDING_SCHEDULE,
             notes: 'Approved by staff; ready for desk pickup scheduling.',
@@ -2547,7 +2697,7 @@ apiRouter.post(
       }
 
       const [claim] = await db.select().from(claims).where(eq(claims.id, rec.claimId)).limit(1);
-      if (claim.status !== ClaimStatus.APPROVED) {
+      if (!claim || claim.status !== ClaimStatus.APPROVED) {
         res.status(400).json({ error: 'Handover requires an APPROVED claim.' });
         return;
       }
@@ -2589,10 +2739,12 @@ apiRouter.post(
         .returning();
 
       const [match] = await db.select().from(matches).where(eq(matches.id, rec.matchId)).limit(1);
-      await db
-        .update(reports)
-        .set({ status: ReportStatus.CLOSED, updatedAt: new Date() })
-        .where(inArray(reports.id, [match.lostReportId, match.foundReportId]));
+      if (match) {
+        await db
+          .update(reports)
+          .set({ status: ReportStatus.CLOSED, updatedAt: new Date() })
+          .where(inArray(reports.id, [match.lostReportId, match.foundReportId]));
+      }
 
       await sendIdempotentNotification({
         userId: claim.claimantId,
@@ -2668,19 +2820,29 @@ apiRouter.patch('/notifications/:id/read', requireAuth, async (req: AuthRequest,
     res.status(400).json({ error: 'Invalid notification ID.' });
     return;
   }
-  await db
-    .update(notifications)
-    .set({ readAt: new Date() })
-    .where(and(eq(notifications.id, id), eq(notifications.userId, req.authUser!.id)));
-  res.json({ ok: true });
+  try {
+    await db
+      .update(notifications)
+      .set({ readAt: new Date() })
+      .where(and(eq(notifications.id, id), eq(notifications.userId, req.authUser!.id)));
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Mark notification read error:', err);
+    res.status(500).json({ error: 'Failed to update notification.' });
+  }
 });
 
 apiRouter.post('/notifications/read-all', requireAuth, async (req: AuthRequest, res) => {
-  await db
-    .update(notifications)
-    .set({ readAt: new Date() })
-    .where(and(eq(notifications.userId, req.authUser!.id), sql`${notifications.readAt} IS NULL`));
-  res.json({ ok: true });
+  try {
+    await db
+      .update(notifications)
+      .set({ readAt: new Date() })
+      .where(and(eq(notifications.userId, req.authUser!.id), sql`${notifications.readAt} IS NULL`));
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Mark all notifications read error:', err);
+    res.status(500).json({ error: 'Failed to mark notifications as read.' });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -2797,6 +2959,14 @@ apiRouter.patch(
     const parsed = schema.safeParse(req.body);
     if (!parsed.success || !Number.isInteger(id) || id <= 0) {
       res.status(400).json({ error: 'Invalid role update request.' });
+      return;
+    }
+
+    if (
+      id === req.authUser!.id &&
+      (parsed.data.role !== 'ADMIN' || parsed.data.accountStatus === 'SUSPENDED')
+    ) {
+      res.status(400).json({ error: 'Administrators cannot demote or suspend their own active account.' });
       return;
     }
 
@@ -3112,3 +3282,7 @@ apiRouter.get(
     }
   },
 );
+
+apiRouter.use((_req, res) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});

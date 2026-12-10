@@ -24,6 +24,7 @@ export function DashboardPage({ currentUser, locations, onNavigate }: DashboardP
   const [claims, setClaims] = useState<ClaimSummary[]>([]);
   const [recoveries, setRecoveries] = useState<RecoveryItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -37,6 +38,9 @@ export function DashboardPage({ currentUser, locations, onNavigate }: DashboardP
         setMatches(matRes.matches);
         setClaims(clmRes.claims);
         setRecoveries(recRes.recoveries);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : 'Unable to load workspace summary.');
       })
       .finally(() => setLoading(false));
   }, []);
@@ -107,6 +111,12 @@ export function DashboardPage({ currentUser, locations, onNavigate }: DashboardP
           )}
         </div>
       </section>
+
+      {error && (
+        <div className="p-4 bg-red-950/60 border border-red-800/70 rounded-lg text-sm text-red-200" role="alert">
+          {error}
+        </div>
+      )}
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { apiFetch, getInMemorySessionToken, setInMemorySessionToken } from './lib/api.ts';
 import { auth, signOutFirebase } from './lib/firebase.ts';
@@ -6,16 +6,37 @@ import type { Category, LocationZone, NotificationItem, UserProfile } from './ty
 import { TopBar, type AppRoute } from './components/TopBar.tsx';
 import { WorkspaceShell } from './components/WorkspaceShell.tsx';
 import { LandingPage } from './pages/LandingPage.tsx';
-import { AuthPage } from './pages/AuthPage.tsx';
-import { BrowsePage } from './pages/BrowsePage.tsx';
-import { DashboardPage } from './pages/DashboardPage.tsx';
-import { ReportFormPage } from './pages/ReportFormPage.tsx';
-import { MatchesPage } from './pages/MatchesPage.tsx';
-import { ClaimsVerificationPage } from './pages/ClaimsVerificationPage.tsx';
-import { StaffConsolePage } from './pages/StaffConsolePage.tsx';
-import { AdminDashboardPage } from './pages/AdminDashboardPage.tsx';
-import { NotificationsPage } from './pages/NotificationsPage.tsx';
-import { ProfilePage } from './pages/ProfilePage.tsx';
+
+const AuthPage = lazy(() => import('./pages/AuthPage.tsx').then((m) => ({ default: m.AuthPage })));
+const BrowsePage = lazy(() => import('./pages/BrowsePage.tsx').then((m) => ({ default: m.BrowsePage })));
+const DashboardPage = lazy(() => import('./pages/DashboardPage.tsx').then((m) => ({ default: m.DashboardPage })));
+const ReportFormPage = lazy(() => import('./pages/ReportFormPage.tsx').then((m) => ({ default: m.ReportFormPage })));
+const MatchesPage = lazy(() => import('./pages/MatchesPage.tsx').then((m) => ({ default: m.MatchesPage })));
+const ClaimsVerificationPage = lazy(() =>
+  import('./pages/ClaimsVerificationPage.tsx').then((m) => ({ default: m.ClaimsVerificationPage })),
+);
+const StaffConsolePage = lazy(() =>
+  import('./pages/StaffConsolePage.tsx').then((m) => ({ default: m.StaffConsolePage })),
+);
+const AdminDashboardPage = lazy(() =>
+  import('./pages/AdminDashboardPage.tsx').then((m) => ({ default: m.AdminDashboardPage })),
+);
+const NotificationsPage = lazy(() =>
+  import('./pages/NotificationsPage.tsx').then((m) => ({ default: m.NotificationsPage })),
+);
+const ProfilePage = lazy(() => import('./pages/ProfilePage.tsx').then((m) => ({ default: m.ProfilePage })));
+
+function RouteFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="min-h-[40vh] flex items-center justify-center text-sm text-zinc-400"
+    >
+      Loading view...
+    </div>
+  );
+}
 
 const ROUTE_TITLES: Record<AppRoute, string> = {
   landing: 'SmartFind',
@@ -149,29 +170,39 @@ export default function App() {
   if (!isWorkspaceRoute) {
     return (
       <div className="min-h-screen sf-grid-backdrop">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:bg-teal-700 focus:text-white focus:rounded-lg focus:text-xs focus:font-semibold"
+        >
+          Skip to main content
+        </a>
         <TopBar currentUser={currentUser} onNavigate={handleNavigate} />
-        {route === 'landing' && (
-          <LandingPage
-            currentUser={currentUser}
-            categories={categories}
-            locations={locations}
-            onNavigate={handleNavigate}
-          />
-        )}
-        {(route === 'login' || route === 'register') && (
-          <AuthPage
-            mode={route}
-            onAuthSuccess={handleAuthSuccess}
-            onNavigate={handleNavigate}
-          />
-        )}
-        {route === 'browse' && (
-          <BrowsePage
-            currentUser={currentUser}
-            categories={categories}
-            locations={locations}
-          />
-        )}
+        <main id="main-content" tabIndex={-1}>
+          {route === 'landing' && (
+            <LandingPage
+              currentUser={currentUser}
+              categories={categories}
+              locations={locations}
+              onNavigate={handleNavigate}
+            />
+          )}
+          <Suspense fallback={<RouteFallback />}>
+            {(route === 'login' || route === 'register') && (
+              <AuthPage
+                mode={route}
+                onAuthSuccess={handleAuthSuccess}
+                onNavigate={handleNavigate}
+              />
+            )}
+            {route === 'browse' && (
+              <BrowsePage
+                currentUser={currentUser}
+                categories={categories}
+                locations={locations}
+              />
+            )}
+          </Suspense>
+        </main>
       </div>
     );
   }
@@ -185,89 +216,93 @@ export default function App() {
       onNavigate={handleNavigate}
       onLogout={handleLogout}
     >
-      {route === 'dashboard' && (
-        <DashboardPage
-          currentUser={currentUser}
-          locations={locations}
-          onNavigate={handleNavigate}
-        />
-      )}
-      {route === 'browse' && (
-        <BrowsePage
-          currentUser={currentUser}
-          categories={categories}
-          locations={locations}
-          onRefreshMatches={loadNotifications}
-        />
-      )}
-      {route === 'report-lost' && (
-        <ReportFormPage
-          reportType="LOST"
-          categories={categories}
-          locations={locations}
-          onSubmitted={(next) => {
-            loadNotifications();
-            handleNavigate(next);
-          }}
-        />
-      )}
-      {route === 'report-found' && (
-        <ReportFormPage
-          reportType="FOUND"
-          categories={categories}
-          locations={locations}
-          onSubmitted={(next) => {
-            loadNotifications();
-            handleNavigate(next);
-          }}
-        />
-      )}
-      {route === 'matches' && (
-        <MatchesPage currentUser={currentUser} onOpenClaim={handleOpenClaim} />
-      )}
-      {route === 'claims' && (
-        <ClaimsVerificationPage
-          currentUser={currentUser}
-          initialClaimId={activeClaimId}
-        />
-      )}
-      {route === 'notifications' && (
-        <NotificationsPage
-          notifications={notifications}
-          onRefresh={loadNotifications}
-          onNavigate={handleNavigate}
-          onOpenClaim={handleOpenClaim}
-        />
-      )}
-      {route === 'staff' &&
-        (currentUser.role === 'STAFF' || currentUser.role === 'ADMIN' ? (
-          <StaffConsolePage
+      <Suspense fallback={<RouteFallback />}>
+        {route === 'dashboard' && (
+          <DashboardPage
+            currentUser={currentUser}
+            locations={locations}
+            onNavigate={handleNavigate}
+          />
+        )}
+        {route === 'browse' && (
+          <BrowsePage
+            currentUser={currentUser}
+            categories={categories}
+            locations={locations}
+            onRefreshMatches={loadNotifications}
+          />
+        )}
+        {route === 'report-lost' && (
+          <ReportFormPage
+            key="report-lost"
+            reportType="LOST"
+            categories={categories}
+            locations={locations}
+            onSubmitted={(next) => {
+              loadNotifications();
+              handleNavigate(next);
+            }}
+          />
+        )}
+        {route === 'report-found' && (
+          <ReportFormPage
+            key="report-found"
+            reportType="FOUND"
+            categories={categories}
+            locations={locations}
+            onSubmitted={(next) => {
+              loadNotifications();
+              handleNavigate(next);
+            }}
+          />
+        )}
+        {route === 'matches' && (
+          <MatchesPage currentUser={currentUser} onOpenClaim={handleOpenClaim} />
+        )}
+        {route === 'claims' && (
+          <ClaimsVerificationPage
+            currentUser={currentUser}
+            initialClaimId={activeClaimId}
+          />
+        )}
+        {route === 'notifications' && (
+          <NotificationsPage
+            notifications={notifications}
+            onRefresh={loadNotifications}
             onNavigate={handleNavigate}
             onOpenClaim={handleOpenClaim}
           />
-        ) : (
-          <div className="p-8 bg-[#131317] border border-red-800/70 rounded-xl text-sm text-red-300">
-            Forbidden: Staff or Administrator role required.
-          </div>
-        ))}
-      {route === 'admin' &&
-        (currentUser.role === 'ADMIN' ? (
-          <AdminDashboardPage
-            categories={categories}
-            locations={locations}
-            onMetaUpdated={loadMetadata}
+        )}
+        {route === 'staff' &&
+          (currentUser.role === 'STAFF' || currentUser.role === 'ADMIN' ? (
+            <StaffConsolePage
+              onNavigate={handleNavigate}
+              onOpenClaim={handleOpenClaim}
+            />
+          ) : (
+            <div className="p-8 bg-[#131317] border border-red-800/70 rounded-xl text-sm text-red-300" role="alert">
+              Forbidden: Staff or Administrator role required.
+            </div>
+          ))}
+        {route === 'admin' &&
+          (currentUser.role === 'ADMIN' ? (
+            <AdminDashboardPage
+              categories={categories}
+              locations={locations}
+              onMetaUpdated={loadMetadata}
+            />
+          ) : (
+            <div className="p-8 bg-[#131317] border border-red-800/70 rounded-xl text-sm text-red-300" role="alert">
+              Forbidden: Administrator role required.
+            </div>
+          ))}
+        {route === 'profile' && (
+          <ProfilePage
+            currentUser={currentUser}
+            onUserUpdated={(u) => setCurrentUser(u)}
           />
-        ) : (
-          <div className="p-8 bg-[#131317] border border-red-800/70 rounded-xl text-sm text-red-300">
-            Forbidden: Administrator role required.
-          </div>
-        ))}
-      {route === 'profile' && (
-        <ProfilePage
-          currentUser={currentUser}
-          onUserUpdated={(u) => setCurrentUser(u)}
-        />
-      )}
+        )}
+      </Suspense>
     </WorkspaceShell>
   );
 }

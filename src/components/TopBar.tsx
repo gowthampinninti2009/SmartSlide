@@ -29,13 +29,14 @@ export function TopBar({ currentUser, onNavigate }: TopBarProps) {
         <button
           type="button"
           onClick={() => onNavigate('landing')}
+          aria-label="Go to SmartFind home page"
           className="text-lg whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 rounded"
         >
           <BrandWordmark />
         </button>
 
         {/* Zone 2: 4 concise single-line text nav links */}
-        <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-zinc-300">
+        <nav aria-label="Public navigation" className="hidden md:flex items-center gap-7 text-sm font-medium text-zinc-300">
           <button
             type="button"
             onClick={() => onNavigate('browse')}

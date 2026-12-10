@@ -3,7 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const SESSION_SECRET_KEY =
-  process.env['SESSION_SECRET'] || crypto.randomBytes(32).toString('hex');
+  process.env['SESSION_SECRET'] ||
+  crypto
+    .createHmac('sha256', 'smartfind-session-fallback-v1')
+    .update(
+      process.env['SQL_PASSWORD'] ||
+        process.env['GEMINI_API_KEY'] ||
+        process.env['SQL_DB_NAME'] ||
+        'smartfind-dev-key',
+    )
+    .digest('hex');
 
 const UPLOAD_DIR = path.resolve(process.cwd(), 'private_uploads');
 

@@ -2,20 +2,10 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
-import { apiRouter } from './src/server/routes.ts';
+import { createApp } from './src/server/app.ts';
 
 async function startServer() {
-  const app = express();
-  app.set('trust proxy', true);
-
-  // Limit JSON body to 8mb to support base64 image uploads capped at 5MB raw
-  app.use(express.json({ limit: '8mb' }));
-
-  app.get('/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'smartfind-api', version: '1.1.0' });
-  });
-
-  app.use('/api/v1', apiRouter);
+  const app = createApp();
 
   const isProd = process.env['NODE_ENV'] === 'production';
   if (!isProd) {
@@ -26,7 +16,17 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        maxAge: '7d',
+        immutable: true,
+        setHeaders(res, filePath) {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      }),
+    );
     app.get('*', (_req, res) => {
       res.sendFile(path.resolve(distDir, 'index.html'));
     });

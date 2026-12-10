@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Bell,
   ClipboardCheck,
@@ -66,6 +66,15 @@ export function WorkspaceShell({
     { route: 'profile', label: 'Profile & Security', icon: UserCircle, visible: true },
   ];
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen]);
+
   const handleSelect = (route: AppRoute) => {
     setMobileOpen(false);
     onNavigate(route);
@@ -73,13 +82,21 @@ export function WorkspaceShell({
 
   return (
     <div className="min-h-screen sf-grid-backdrop flex">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:bg-teal-700 focus:text-white focus:rounded-lg focus:text-xs focus:font-semibold"
+      >
+        Skip to main content
+      </a>
+
       {/* Obsidian Charcoal Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col bg-[#0f0f12] text-zinc-200 border-r border-zinc-800 shrink-0">
+      <aside aria-label="Workspace navigation" className="hidden lg:flex lg:w-64 lg:flex-col bg-[#0f0f12] text-zinc-200 border-r border-zinc-800 shrink-0">
         <div className="h-16 px-6 flex items-center justify-between border-b border-zinc-800">
           <button
             type="button"
             onClick={() => handleSelect('landing')}
-            className="text-lg cursor-pointer"
+            aria-label="Go to SmartFind home page"
+            className="text-lg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 rounded"
           >
             <BrandWordmark />
           </button>
@@ -88,7 +105,7 @@ export function WorkspaceShell({
           </span>
         </div>
 
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+        <nav aria-label="Primary workspace" className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
           {navItems
             .filter((item) => item.visible)
             .map((item) => {
@@ -99,7 +116,8 @@ export function WorkspaceShell({
                   key={item.route}
                   type="button"
                   onClick={() => handleSelect(item.route)}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${
                     isActive
                       ? 'bg-teal-700 text-white'
                       : 'text-zinc-300 hover:bg-[#18181b] hover:text-white'
@@ -142,7 +160,12 @@ export function WorkspaceShell({
 
       {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mobile workspace navigation"
+          className="fixed inset-0 z-50 lg:hidden flex"
+        >
           <div
             className="fixed inset-0 bg-black/75 backdrop-blur-xs"
             onClick={() => setMobileOpen(false)}
@@ -153,13 +176,13 @@ export function WorkspaceShell({
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
-                className="p-2 text-zinc-400 hover:text-white"
+                className="p-2 text-zinc-400 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 rounded"
                 aria-label="Close navigation"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+            <nav aria-label="Mobile workspace" className="flex-1 p-3 space-y-1 overflow-y-auto">
               {navItems
                 .filter((i) => i.visible)
                 .map((item) => {
@@ -170,7 +193,8 @@ export function WorkspaceShell({
                       key={item.route}
                       type="button"
                       onClick={() => handleSelect(item.route)}
-                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium cursor-pointer ${
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${
                         isActive ? 'bg-teal-700 text-white' : 'text-zinc-300 hover:bg-[#18181b]'
                       }`}
                     >
@@ -240,7 +264,9 @@ export function WorkspaceShell({
           </div>
         </header>
 
-        <main className="flex-1 p-6 lg:p-8 max-w-7xl w-full mx-auto">{children}</main>
+        <main id="main-content" tabIndex={-1} className="flex-1 p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          {children}
+        </main>
       </div>
     </div>
   );

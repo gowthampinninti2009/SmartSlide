@@ -46,18 +46,17 @@ export function ClaimsVerificationPage({
     try {
       const res = await apiFetch<{ claims: ClaimSummary[] }>('/claims');
       setClaims(res.claims);
-      if (!selectedId && res.claims.length > 0) {
-        setSelectedId(res.claims[0].id);
-      }
+      setSelectedId((prev) => prev ?? (res.claims[0]?.id ?? null));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load claims.');
     } finally {
       setLoadingList(false);
     }
-  }, [selectedId]);
+  }, []);
 
   const loadDetail = useCallback(async (id: number) => {
     setLoadingDetail(true);
+    setDetail(null);
     setError(null);
     try {
       const res = await apiFetch<ClaimDetailResponse>(`/claims/${id}`);
@@ -154,15 +153,20 @@ export function ClaimsVerificationPage({
     e.preventDefault();
     if (!detail?.recovery) return;
     setError(null);
+    const parsedSchedule = new Date(scheduleTime);
+    if (Number.isNaN(parsedSchedule.getTime())) {
+      setError('Please select a valid pickup date and time.');
+      return;
+    }
     try {
       await apiFetch(`/recoveries/${detail.recovery.id}/schedule`, {
         method: 'POST',
         body: JSON.stringify({
-          scheduledAt: new Date(scheduleTime).toISOString(),
+          scheduledAt: parsedSchedule.toISOString(),
         }),
       });
       setMessage('Desk pickup appointment scheduled.');
-      await loadDetail(detail.claim.id);
+      await Promise.all([loadClaims(), loadDetail(detail.claim.id)]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to schedule pickup.');
     }
@@ -249,7 +253,11 @@ export function ClaimsVerificationPage({
         <div className="lg:col-span-8">
           {!selectedId || loadingDetail || !detail ? (
             <div className="bg-[#131317] border border-zinc-800 rounded-xl p-10 text-center text-sm text-zinc-400">
-              {selectedId ? 'Loading claim details...' : 'Select a claim to inspect or complete verification.'}
+              {!selectedId
+                ? 'Select a claim to inspect or complete verification.'
+                : loadingDetail
+                  ? 'Loading claim details...'
+                  : 'Unable to load claim details.'}
             </div>
           ) : (
             <div className="bg-[#131317] border border-zinc-800 rounded-xl p-6 space-y-6">
@@ -368,7 +376,8 @@ export function ClaimsVerificationPage({
                   </div>
                 ))}
 
-                {detail.claim.claimantId === currentUser.id &&
+                {detail.questions.length > 0 &&
+                  detail.claim.claimantId === currentUser.id &&
                   (detail.claim.status === 'DRAFT' ||
                     detail.claim.status === 'SUBMITTED' ||
                     detail.claim.status === 'MORE_INFO_REQUESTED') && (

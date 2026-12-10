@@ -73,30 +73,50 @@ export async function syncFirebaseUser(
     .limit(1);
 
   const assignedRole = admins.length === 0 ? 'ADMIN' : 'USER';
-  const inserted = await db
-    .insert(users)
-    .values({
-      uid,
-      email,
-      name: name || email.split('@')[0],
-      role: assignedRole,
-      accountStatus: 'ACTIVE',
-    })
-    .onConflictDoUpdate({
-      target: users.uid,
-      set: { email },
-    })
-    .returning();
+  try {
+    const inserted = await db
+      .insert(users)
+      .values({
+        uid,
+        email,
+        name: name || email.split('@')[0],
+        role: assignedRole,
+        accountStatus: 'ACTIVE',
+      })
+      .onConflictDoUpdate({
+        target: users.uid,
+        set: { email },
+      })
+      .returning();
 
-  const u = inserted[0];
-  return {
-    id: u.id,
-    uid: u.uid,
-    name: u.name,
-    email: u.email,
-    role: u.role as 'USER' | 'STAFF' | 'ADMIN',
-    accountStatus: u.accountStatus,
-  };
+    const u = inserted[0];
+    return {
+      id: u.id,
+      uid: u.uid,
+      name: u.name,
+      email: u.email,
+      role: u.role as 'USER' | 'STAFF' | 'ADMIN',
+      accountStatus: u.accountStatus,
+    };
+  } catch {
+    const retry = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+    if (retry.length > 0) {
+      const u = retry[0];
+      return {
+        id: u.id,
+        uid: u.uid,
+        name: u.name,
+        email: u.email,
+        role: u.role as 'USER' | 'STAFF' | 'ADMIN',
+        accountStatus: u.accountStatus,
+      };
+    }
+    throw new Error('Failed to synchronize Firebase user.');
+  }
 }
 
 export async function resolveAuthUserFromHeader(

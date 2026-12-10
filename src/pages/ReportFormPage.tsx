@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Lock, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import type { Category, LocationZone, PrivateAttribute } from '../types/smartfind.ts';
@@ -30,6 +30,18 @@ export function ReportFormPage({
   const [custodyStatus, setCustodyStatus] = useState<'WITH_FINDER' | 'RECEPTION' | 'SECURITY'>('RECEPTION');
   const [contactPreference, setContactPreference] = useState<'IN_APP' | 'EMAIL' | 'PHONE'>('IN_APP');
 
+  useEffect(() => {
+    if (categories.length > 0 && !categories.some((c) => c.id === Number(categoryId))) {
+      setCategoryId(categories[0].id);
+    }
+  }, [categories, categoryId]);
+
+  useEffect(() => {
+    if (locations.length > 0 && !locations.some((l) => l.id === Number(locationId))) {
+      setLocationId(locations[0].id);
+    }
+  }, [locations, locationId]);
+
   const selectedCategory = categories.find((c) => c.id === Number(categoryId)) ?? categories[0];
   const selectedLocation = locations.find((l) => l.id === Number(locationId)) ?? locations[0];
 
@@ -42,11 +54,13 @@ export function ReportFormPage({
   const [imageMeta, setImageMeta] = useState<{ name: string; sizeBytes: number; mime: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingCreated, setPendingCreated] = useState<{ reportId: number; matchesCount: number } | null>(null);
   const [successInfo, setSuccessInfo] = useState<{ reportId: number; matchesCount: number } | null>(null);
 
   const handleImageSelect = (e: ChangeEvent<HTMLInputElement>) => {
     setError(null);
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
       setError('Image must be 5 MB or smaller.');
@@ -107,44 +121,64 @@ export function ReportFormPage({
     setSubmitting(true);
 
     try {
-      const cleanedAttrs = privateAttributes.filter(
-        (a) => a.label.trim().length >= 2 && a.value.trim().length >= 1,
-      );
-      if (cleanedAttrs.length < 2) {
-        throw new Error('Please provide at least 2 private distinguishing details.');
+      let createdInfo = pendingCreated;
+      if (!createdInfo) {
+        const trimmedTitle = title.trim();
+        if (trimmedTitle.length < 3) {
+          throw new Error('Item title must be at least 3 characters.');
+        }
+        const trimmedDesc = publicDescription.trim();
+        if (trimmedDesc.length < 10) {
+          throw new Error('Public description must be at least 10 characters.');
+        }
+        const parsedIncident = new Date(incidentAt);
+        if (Number.isNaN(parsedIncident.getTime())) {
+          throw new Error('Please enter a valid incident date and time.');
+        }
+
+        const cleanedAttrs = privateAttributes
+          .map((a) => ({ label: a.label.trim(), value: a.value.trim() }))
+          .filter((a) => a.label.length >= 2 && a.value.length >= 1);
+        if (cleanedAttrs.length < 2) {
+          throw new Error('Please provide at least 2 private distinguishing details.');
+        }
+
+        const endpoint = reportType === 'LOST' ? '/reports/lost' : '/reports/found';
+        const created = await apiFetch<{
+          report: { id: number };
+          candidateMatchesCount: number;
+        }>(endpoint, {
+          method: 'POST',
+          body: JSON.stringify({
+            categoryId: Number(categoryId),
+            locationId: Number(locationId),
+            title: trimmedTitle,
+            publicDescription: trimmedDesc,
+            brand: brand.trim() || undefined,
+            colour: colour.trim() || undefined,
+            incidentAt: parsedIncident.toISOString(),
+            custodyStatus: reportType === 'FOUND' ? custodyStatus : 'NOT_APPLICABLE',
+            contactPreference,
+            privateAttributes: cleanedAttrs,
+          }),
+        });
+
+        createdInfo = {
+          reportId: created.report.id,
+          matchesCount: created.candidateMatchesCount,
+        };
+        setPendingCreated(createdInfo);
       }
 
-      const endpoint = reportType === 'LOST' ? '/reports/lost' : '/reports/found';
-      const created = await apiFetch<{
-        report: { id: number };
-        candidateMatchesCount: number;
-      }>(endpoint, {
-        method: 'POST',
-        body: JSON.stringify({
-          categoryId: Number(categoryId),
-          locationId: Number(locationId),
-          title,
-          publicDescription,
-          brand: brand || undefined,
-          colour: colour || undefined,
-          incidentAt: new Date(incidentAt).toISOString(),
-          custodyStatus: reportType === 'FOUND' ? custodyStatus : 'NOT_APPLICABLE',
-          contactPreference,
-          privateAttributes: cleanedAttrs,
-        }),
-      });
-
       if (imageBase64) {
-        await apiFetch(`/reports/${created.report.id}/images`, {
+        await apiFetch(`/reports/${createdInfo.reportId}/images`, {
           method: 'POST',
           body: JSON.stringify({ dataBase64: imageBase64 }),
         });
       }
 
-      setSuccessInfo({
-        reportId: created.report.id,
-        matchesCount: created.candidateMatchesCount,
-      });
+      setPendingCreated(null);
+      setSuccessInfo(createdInfo);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to submit report.');
     } finally {
@@ -207,8 +241,22 @@ export function ReportFormPage({
       </div>
 
       {error && (
-        <div className="p-4 bg-red-950/60 border border-red-800/70 rounded-lg text-sm text-red-200" role="alert">
-          {error}
+        <div className="p-4 bg-red-950/60 border border-red-800/70 rounded-lg text-sm text-red-200 space-y-2" role="alert">
+          <div>{error}</div>
+          {pendingCreated && (
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <span className="text-xs text-red-300">
+                Report #{pendingCreated.reportId} was saved, but the photo upload did not complete.
+              </span>
+              <button
+                type="button"
+                onClick={() => setSuccessInfo(pendingCreated)}
+                className="px-3 py-1 bg-zinc-900 border border-zinc-700 hover:border-teal-500 text-xs font-semibold text-white rounded cursor-pointer"
+              >
+                Continue without Photo
+              </button>
+            </div>
+          )}
         </div>
       )}
 

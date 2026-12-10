@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { apiFetch } from '../lib/api.ts';
 import type { UserProfile } from '../types/smartfind.ts';
 
@@ -16,18 +16,28 @@ export function ProfilePage({ currentUser, onUserUpdated }: ProfilePageProps) {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    setName(currentUser.name);
+    setDepartment(currentUser.department ?? '');
+    setPhone(currentUser.phone ?? '');
+  }, [currentUser.id, currentUser.name, currentUser.department, currentUser.phone]);
+
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setError(null);
     setMessage(null);
     try {
+      const trimmedName = name.trim();
+      if (trimmedName.length < 2) {
+        throw new Error('Display name must be at least 2 characters.');
+      }
       const updated = await apiFetch<UserProfile>('/users/me', {
         method: 'PATCH',
         body: JSON.stringify({
-          name,
-          department: department || null,
-          phone: phone || null,
+          name: trimmedName,
+          department: department.trim() || null,
+          phone: phone.trim() || null,
           ...(newPassword ? { newPassword } : {}),
         }),
       });
