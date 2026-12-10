@@ -1,0 +1,6 @@
+{
+  "name": "SmartFind",
+  "description": "AI-powered Lost & Found platform with multimodal candidate matching, blind ownership verification, and human-verified desk handover.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

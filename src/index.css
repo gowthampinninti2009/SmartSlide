@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  :root {
+    --sf-canvas: #09090b;
+    --sf-obsidian: #0f0f12;
+    --sf-surface: #131317;
+    --sf-elevated: #18181b;
+    --sf-inset: #0c0c0f;
+    --sf-input: #0a0a0d;
+    --sf-teal: #0f766e;
+    --sf-teal-hover: #0d9488;
+  }
+
+  html {
+    color-scheme: dark;
+    font-family: var(--font-sans);
+    color: #f4f4f5;
+    background-color: var(--sf-canvas);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    background-color: var(--sf-canvas);
+    color: #f4f4f5;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+  }
+}
+
+.sf-grid-backdrop {
+  background-color: #09090b;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
